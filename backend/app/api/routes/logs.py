@@ -1,32 +1,42 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, desc
+from app.core.database import get_db
+from app.models.log import Log
 from app.schemas.log import LogIngest, LogResponse
 from datetime import datetime, timezone
 import uuid
 
 router = APIRouter()
 
-# temporary in-memory store (we'll replace with DB in Step 3)
-log_store: list[dict] = []
-
 @router.post("/ingest", response_model=LogResponse, status_code=201)
-async def ingest_log(payload: LogIngest):
-    log_entry = {
-        "id": str(uuid.uuid4()),
-        "service_name": payload.service_name,
-        "level": payload.level,
-        "message": payload.message,
-        "timestamp": payload.timestamp or datetime.now(timezone.utc),
-        "trace_id": payload.trace_id,
-        "metadata": payload.metadata or {},
-    }
-    log_store.append(log_entry)
+async def ingest_log(payload: LogIngest, db: AsyncSession = Depends(get_db)):
+    log_entry = Log(
+        id=uuid.uuid4(),
+        service_name=payload.service_name,
+        level=payload.level,
+        message=payload.message,
+        timestamp=payload.timestamp or datetime.now(timezone.utc),
+        trace_id=payload.trace_id,
+        log_metadata=payload.metadata or {},
+    )
+    db.add(log_entry)
+    await db.flush()
     return log_entry
 
 @router.get("/logs", response_model=list[LogResponse])
-async def get_logs(service: str = None, level: str = None, limit: int = 100):
-    results = log_store
+async def get_logs(
+    db: AsyncSession = Depends(get_db),
+    service: str = Query(None),
+    level: str = Query(None),
+    limit: int = Query(100, le=1000),
+):
+    query = select(Log).order_by(desc(Log.timestamp)).limit(limit)
+
     if service:
-        results = [l for l in results if l["service_name"] == service]
+        query = query.where(Log.service_name == service)
     if level:
-        results = [l for l in results if l["level"] == level.upper()]
-    return results[-limit:]
+        query = query.where(Log.level == level.upper())
+
+    result = await db.execute(query)
+    return result.scalars().all()

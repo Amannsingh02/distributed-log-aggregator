@@ -1,8 +1,8 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from datetime import datetime, timezone
 from typing import Optional
 from enum import Enum
-import uuid
+from uuid import UUID
 
 class LogLevel(str, Enum):
     DEBUG = "DEBUG"
@@ -20,10 +20,20 @@ class LogIngest(BaseModel):
     metadata: Optional[dict] = Field(default={})
 
 class LogResponse(BaseModel):
-    id: str
+    id: UUID
     service_name: str
     level: LogLevel
     message: str
     timestamp: datetime
     trace_id: Optional[str]
-    metadata: Optional[dict]
+    metadata: Optional[dict] = None
+
+    model_config = {"from_attributes": True}  # lets Pydantic read SQLAlchemy objects directly
+
+    @model_validator(mode="before")
+    @classmethod
+    def extract_metadata(cls, values):
+        # maps log_metadata (db column) → metadata (API response field)
+        if hasattr(values, "log_metadata"):
+            values.__dict__["metadata"] = values.log_metadata
+        return values
